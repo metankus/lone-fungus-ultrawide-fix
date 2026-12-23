@@ -50,7 +50,7 @@ static const NameRule kRules[] = {
     { L"ShieldCap1", OC_HUD_LEFT }, { L"ShieldCap2", OC_HUD_LEFT }, { L"ShieldCap3", OC_HUD_LEFT }, { L"JumpCheck", OC_HUD_LEFT },
     { L"Manaslash", OC_HUD_LEFT }, { L"SHOWITEM", OC_HUD_LEFT },
     { L"spell_how_many_counter", OC_HUD_LEFT },
-    { L"MENU", OC_FILL }, { L"MapBackdrop", OC_FILL }, { L"boss_title", OC_SHADE }, { L"Deathscreen", OC_SHADE }, { L"description_background", OC_SHADE },
+    { L"MENU", OC_FILL }, { L"MapBackdrop", OC_FILL }, { L"ASSIST Mode", OC_FILL }, { L"boss_title", OC_SHADE }, { L"Deathscreen", OC_SHADE }, { L"description_background", OC_SHADE },
     { L"statue_screen", OC_SHADE }, { L"dialogue_BOX_", OC_SHADE }, { L"SETTINGSMENU", OC_MIRROR },
     { L"UI_enemy_name_shower", OC_HUD_RIGHT }, { L"current_frame_number", OC_HUD_RIGHT },
     { L"difficulty_settings", OC_PARKED },   // only stores values; parked right of the original picture

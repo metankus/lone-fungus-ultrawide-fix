@@ -110,6 +110,17 @@ outwards. The game files on disk are never changed.
 The source code can be built with Visual Studio 2022 (C++ x86 build tools) by
 running build.bat; the result is build\winmm.dll.
 
+## Changes
+
+### 1.0.1
+
+- Assist mode screen: its blue background ended at the old 16:9 border on
+  ultrawide screens. It now covers the full width.
+
+### 1.0.0
+
+- First release.
+
 ## More mods
 
 Other ultrawide fixes and mods: [metankus/Mods](https://github.com/metankus/Mods).
