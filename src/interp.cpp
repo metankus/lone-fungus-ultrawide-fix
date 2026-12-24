@@ -207,6 +207,117 @@ static __declspec(naked) void StubBatchDraw() {     // ecx = batch, edx = textur
     }
 }
 
+// ---- filters. At its own size a picture looks the same with the linear filter as without it in the game's own targets (one texture
+// pixel per pixel), but in an enlarged target the linear filter blurs every edge. Three places ask for it: objects with smoothing on,
+// shaders with a filter of their own (Bloom30: life points, logo) and all texts (NanoVG). Scaled and turned sprites keep it.
+static int __cdecl BlursOnly(void* srv, float sx, float sy, float angle) {
+    return fabsf(sx) == 1 && fabsf(sy) == 1 && fmodf(angle, 90.0f) == 0 && SrvN(srv) == 1 && RtN(Top()) > 1;
+}
+static __declspec(naked) void StubSmooth() {        // replaces: and edx, 3 / mov [ebp+34h], edx; a jump on the zero flag follows
+    __asm {
+        and edx, 3
+        mov [ebp + 34h], edx
+        jz done
+        push eax
+        push ecx
+        push dword ptr [ebp + 24h]          // angle
+        push dword ptr [esp + 0ach]         // scale y: [esp+9ch] of the function, + return address, 3 pushes
+        push dword ptr [esp + 0ach]         // scale x: [esp+98h], + return address, 4 pushes
+        push dword ptr [ebp + 0ch]          // texture
+        call BlursOnly
+        add esp, 16
+        test eax, eax
+        pop ecx
+        pop eax
+        jz keep
+        mov dword ptr [ebp + 34h], 0
+    keep:
+        cmp dword ptr [ebp + 34h], 0
+    done:
+        ret
+    }
+}
+
+static __declspec(naked) void StubFxFilter() {      // replaces: cmp edx, -1 / cmovne eax, edx; edx = the shader's own filter, eax = the object's
+    __asm {
+        cmp edx, -1
+        cmovne eax, edx
+        test eax, eax
+        jz done
+        push eax
+        push ecx
+        sub esp, 128
+        movups [esp], xmm0
+        movups [esp + 16], xmm1
+        movups [esp + 32], xmm2
+        movups [esp + 48], xmm3
+        movups [esp + 64], xmm4
+        movups [esp + 80], xmm5
+        movups [esp + 96], xmm6
+        movups [esp + 112], xmm7
+        push dword ptr [ebp + 24h]          // angle
+        push dword ptr [esp + 12ch]         // scale y: [esp+9ch] of the function, + 128, + return address, 3 pushes
+        push dword ptr [esp + 12ch]         // scale x
+        push dword ptr [ebp + 0ch]          // texture
+        call BlursOnly
+        add esp, 16
+        movups xmm0, [esp]
+        movups xmm1, [esp + 16]
+        movups xmm2, [esp + 32]
+        movups xmm3, [esp + 48]
+        movups xmm4, [esp + 64]
+        movups xmm5, [esp + 80]
+        movups xmm6, [esp + 96]
+        movups xmm7, [esp + 112]
+        add esp, 128
+        test eax, eax
+        pop ecx
+        pop eax
+        jz done
+        xor eax, eax                        // D3D11_FILTER_MIN_MAG_MIP_POINT
+    done:
+        ret
+    }
+}
+// PSSetSamplers of the text renderer. call = its draw call (+4 texture number), nvg +50h textures (28 bytes: +0 number, +14h type), +5Ch count
+static void __cdecl TextFilter(uint8_t* nvg, uint8_t* call, ID3D11DeviceContext* ctx, UINT slot, UINT count, ID3D11SamplerState** s) {
+    static ID3D11SamplerState* point = nullptr;
+    static bool tried = false;
+    if (RtN(Top()) > 1) {
+        uint8_t* t = At<uint8_t*>(nvg, 0x50);
+        for (int i = 0, c = At<int>(nvg, 0x5c); i < c; i++, t += 28) {
+            if (At<int>(t, 0) != At<int>(call, 4)) continue;
+            if (At<int>(t, 0x14) != 1) break;       // 1 = one byte per pixel = the characters
+            if (!tried) {
+                tried = true;
+                ID3D11Device* dev = nullptr;
+                ctx->GetDevice(&dev);
+                D3D11_SAMPLER_DESC d = {};
+                d.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+                d.AddressU = d.AddressV = d.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+                d.MaxAnisotropy = 1; d.ComparisonFunc = D3D11_COMPARISON_NEVER; d.MaxLOD = D3D11_FLOAT32_MAX;
+                if (!dev || FAILED(dev->CreateSamplerState(&d, &point))) { point = nullptr; LogLine("fps: no filter for texts, they stay smooth"); }
+                if (dev) dev->Release();
+            }
+            if (point) s = &point;
+            break;
+        }
+    }
+    ctx->PSSetSamplers(slot, count, s);
+}
+static __declspec(naked) void StubTextFilter() {    // replaces: call [esi+28h] / mov esi, [ebp-8]; ebx = the renderer, 4 arguments to clean up
+    __asm {
+        pop esi
+        push dword ptr [ebp - 8]
+        push ebx
+        call TextFilter
+        add esp, 24
+        push esi
+        mov esi, [ebp - 8]
+        ret
+    }
+}
+
 // Coloured rectangles: four corners { x, y, z, r, g, b, a }, all locals of the caller
 typedef void(__fastcall* TQuad)(void* batch, void*, float*, float*, float*, float*);
 static TQuad o_Quad = nullptr;
@@ -616,6 +727,9 @@ static const Patch kPatches[] = {
     { "new render target", 2, 0x1000e504, 7, "8B 03 51 53 FF 50 14 85 C0 78 66", 0, P_CALL, (void*)StubCreateRT },
     { "viewport", 2, 0x1000e7a5, 6, "FF 90 B0 00 00 00 8D 84 24 90 00 00 00 50 8B 47 74 FF B0 A0 00 00 00 E8", 0, P_CALL, (void*)StubSetViewport },
     { "viewport back", 2, 0x1000ea85, 5, "E8 ?? ?? ?? ?? 8B 47 60 83 C4 08", 0x1001feb0, P_CALL, (void*)StubRestoreViewport },
+    { "smoothing", 2, 0x1000bc0c, 6, "83 E2 03 89 55 34 50 74 07 E8 ?? ?? ?? ?? EB 05 E8", 0, P_CALL, (void*)StubSmooth },
+    { "smoothing of shaders", 2, 0x1000c0b7, 6, "83 FA FF 0F 45 C2 8D 54 24 70 89 84 24 B8 00 00 00", 0, P_CALL, (void*)StubFxFilter },
+    { "smoothing of texts", 2, 0x10002b05, 6, "FF 56 28 8B 75 F8 8B 4D E0 8B 06 83 F8 01", 0, P_CALL, (void*)StubTextFilter },
     { "tiled draw", 2, 0x1000c5f8, 5, "E8 ?? ?? ?? ?? 66 0F 6E 4C 24 40", 0x1001f300, P_CALL, (void*)StubBatchDraw },
     { "draw", 2, 0x1000c6a1, 5, "E8 ?? ?? ?? ?? 83 7C 24 20 00", 0x1001f300, P_CALL, (void*)StubBatchDraw },
     { "rectangle", 2, 0x1000ae05, 5, "E8 ?? ?? ?? ?? 80 BF CF 00 00 00 00", 0x1000fe40, P_CALL, (void*)HkQuad },

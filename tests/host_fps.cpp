@@ -28,9 +28,9 @@ static void End(Surf* s) { int a = At<int>(s->impl, 0x70); Vt<void(__thiscall*)(
 static void Fill(void* d, int x, int y, int w, int h, unsigned c) { Vt<void(__thiscall*)(void*, int, int, int, int, unsigned, int, unsigned)>(d, 0x1b0)(d, x, y, w, h, c, 0, 0xffffffff); }
 static void Line(void* d, int x1, int y1, int x2, int y2, unsigned c) { HkLine(At<uint8_t*>(At<uint8_t*>(d, 0x60), 0x58), nullptr, x1, y1, x2, y2, 0, c); }
 static void Blit(void* s, void* d, int x, int y, int w, int h) { Vt<void(__thiscall*)(void*, void*, int, int, int, int, int, int, int, int, int, int)>(s, 0x84)(s, d, x, y, 0, 0, w, h, 1, 0, 0, 0x10); }
-static void BlitEx(void* s, void* d, float x, float y, float sx, float sy, int w, int h, float angle) {
+static void BlitEx(void* s, void* d, float x, float y, float sx, float sy, int w, int h, float angle, int flags = 0) {
     int hot[2] = { 0, 0 };
-    Vt<void(__thiscall*)(void*, void*, float, float, float, float, int, int, int, int, void*, float, int, int, int, int)>(s, 0x88)(s, d, x, y, sx, sy, 0, 0, w, h, hot, angle, 1, 0, 0, 0);
+    Vt<void(__thiscall*)(void*, void*, float, float, float, float, int, int, int, int, void*, float, int, int, int, int)>(s, 0x88)(s, d, x, y, sx, sy, 0, 0, w, h, hot, angle, 1, 0, 0, flags);
 }
 static ID3D11Device* dev; static ID3D11DeviceContext* ctx;
 struct Img { int w = 0, h = 0; std::vector<uint32_t> p; uint32_t at(int x, int y) const { return x < 0 || y < 0 || x >= w || y >= h ? 0xdeadbeef : p[y * w + x] & 0xffffff; } };
@@ -44,9 +44,15 @@ static Img Read(void* impl) {       // the real pixels of a render target
 static int Diff(const Img& big, const Img& one, int n) { int bad = 0; for (int y = 0; y < big.h; y++) for (int x = 0; x < big.w; x++) if (big.at(x, y) != one.at(x / n, y / n)) bad++; return bad; }
 static void Where(const Img& a, const Img& b, int n) { int k = 0; for (int y = 0; y < a.h; y += n) for (int x = 0; x < a.w; x += n) { bool bad = false; for (int j = 0; j < n * n; j++) bad |= a.at(x + j % n, y + j / n) != b.at(x / n, y / n); if (bad && k++ < 100 && (k < 6 || k % 20 == 0)) printf("     differs at %d,%d: %06X, want %06X\n", x / n, y / n, a.at(x, y), b.at(x / n, y / n)); } }
 static Surf *screen, *pic;
+static void Smooth(void* d) {
+    // objects with smoothing on (flag 1): at their own size they are as sharp as without it
+    BlitEx(pic->impl, d, 500, 100, 1, 1, 32, 16, 0, 1); BlitEx(pic->impl, d, 600, 100, -1, 1, 32, 16, 0, 1); BlitEx(pic->impl, d, 650, 100, 1, -1, 32, 16, 0, 1);
+    BlitEx(pic->impl, d, 700, 100, 1, 1, 32, 16, 180, 1); BlitEx(pic->impl, d, 500, 200, 3, 2, 32, 16, 0, 0x21);
+}
 static void Scene(void* d) {
     Fill(d, 0, 0, 860, 360, 0x302010); Fill(d, 10, 20, 30, 40, 0x0000ff); Fill(d, 859, 359, 1, 1, 0x00ff00);
     Blit(pic->impl, d, 100, 50, 32, 16); Blit(pic->impl, d, 845, 350, 32, 16); BlitEx(pic->impl, d, 200, 100, 2, 3, 32, 16, 0);
+    Smooth(d);
     Line(d, 300, 100, 340, 100, 0xffffff); Line(d, 300, 110, 300, 150, 0xffff00); Line(d, 440, 200, 400, 200, 0x0000ff); Line(d, 400, 260, 400, 210, 0x00ff00);
 }
 static uint8_t app[0x500], frame[0xa00], rh[0x1400], engine[0x200], elist[0x40], layersE[0x30 * 4], globals[0x2000];
@@ -147,7 +153,7 @@ int wmain(int c, wchar_t** v) {
     Surf* picRT = pic; Surf partS = {}, partL = {}; partS.impl = part(newSheet(), picRT); pic = &partS; CHECK("a part of a sheet", *(uint8_t**)partS.impl == DVA(0x1007a048), 1);
     // before the patches: the picture as the game draws it
     o_Line = (TLine)DVA(0x1000b530); Begin(one, 1, 0xff000000); Vt<void(__thiscall*)(void*, int, int, int, int, int, unsigned)>(screen->impl, 0x160)(screen->impl, 5, 5, 9, 5, 0, 0xffffff); End(one);
-    Begin(one, 1, 0xff000000); { void* s = screen->impl; auto L = Vt<void(__thiscall*)(void*, int, int, int, int, int, unsigned)>(s, 0x160); void* t = one->impl; Fill(t, 0, 0, 860, 360, 0x302010); Fill(t, 10, 20, 30, 40, 0x0000ff); Fill(t, 859, 359, 1, 1, 0x00ff00); Blit(pic->impl, t, 100, 50, 32, 16); Blit(pic->impl, t, 845, 350, 32, 16); BlitEx(pic->impl, t, 200, 100, 2, 3, 32, 16, 0); L(s, 300, 100, 340, 100, 0, 0xffffff); L(s, 300, 110, 300, 150, 0, 0xffff00); L(s, 440, 200, 400, 200, 0, 0x0000ff); L(s, 400, 260, 400, 210, 0, 0x00ff00); } End(one);
+    Begin(one, 1, 0xff000000); { void* s = screen->impl; auto L = Vt<void(__thiscall*)(void*, int, int, int, int, int, unsigned)>(s, 0x160); void* t = one->impl; Fill(t, 0, 0, 860, 360, 0x302010); Fill(t, 10, 20, 30, 40, 0x0000ff); Fill(t, 859, 359, 1, 1, 0x00ff00); Blit(pic->impl, t, 100, 50, 32, 16); Blit(pic->impl, t, 845, 350, 32, 16); BlitEx(pic->impl, t, 200, 100, 2, 3, 32, 16, 0); Smooth(t); L(s, 300, 100, 340, 100, 0, 0xffffff); L(s, 300, 110, 300, 150, 0, 0xffff00); L(s, 440, 200, 400, 200, 0, 0x0000ff); L(s, 400, 260, 400, 210, 0, 0x00ff00); } End(one);
     Img base = Read(one->impl); CHECK("unpatched picture: width", base.w, 860); printf("     pixels: bg %06X box %06X pic %06X line %06X\n", base.at(0, 0), base.at(12, 22), base.at(101, 50), base.at(310, 100));
     CHECK("unpatched: background", base.at(0, 0), 0x102030); CHECK("unpatched: rectangle", base.at(12, 22), 0xff0000);
     TestInstallFill(); g_fault = "fps"; CHECK("a signature that differs = not installed", InterpInstall(g_testBase, g_fs), 0); g_fault = "";

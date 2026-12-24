@@ -129,6 +129,11 @@ running build.bat; the result is build\winmm.dll.
 
 ## Changes
 
+### 1.1.1
+
+- Texts, the life points in the save list and a few other glowing pictures
+  were slightly blurred with 120 FPS on. They are as sharp as in the original.
+
 ### 1.1.0
 
 - 120 pictures per second instead of 60 (needs a display with at least 100 Hz).
