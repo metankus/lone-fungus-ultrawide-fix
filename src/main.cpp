@@ -52,6 +52,9 @@ static void ReadConfig() {
         GetPrivateProfileStringW(L"Debug", L"Simulate", L"", buf, 256, g_iniPath);
         for (const wchar_t* p = buf; *p; p++) g_cfg.simulate += (char)*p;
     }
+#ifdef LF_FPS
+    g_cfg.fps = (int)GetPrivateProfileIntW(L"Ultrawide", L"Fps", 120, g_iniPath);
+#endif
     ReadHudConfig();
 }
 
@@ -155,7 +158,7 @@ static void Init() {
             LogOpen(logPath);
         }
     }
-    LogLine("Lone Fungus ultrawide fix v" UW_VERSION ", enabled=%d debug=%d hud=%s", g_cfg.enabled, g_cfg.debug, HudModeName());
+    LogLine("Lone Fungus ultrawide fix v" UW_VERSION ", enabled=%d debug=%d hud=%s fps=%d", g_cfg.enabled, g_cfg.debug, HudModeName(), g_cfg.fps);
     auto* dos = (IMAGE_DOS_HEADER*)GetModuleHandleW(nullptr);
     auto* nt = (IMAGE_NT_HEADERS*)((BYTE*)dos + dos->e_lfanew);
     LogLine("host %ls pid %lu, exe timestamp %08X, screen %dx%d%s", GAME_EXE, GetCurrentProcessId(), nt->FileHeader.TimeDateStamp,

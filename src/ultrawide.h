@@ -3,12 +3,13 @@
 #include <cstdint>
 #include <string>
 
-#define UW_VERSION "1.0.1"
+#define UW_VERSION "1.1.0"
 
 struct Config {
     bool enabled = true, log = true, debug = false, logHud = false;
     double hudPos = 0.5;      // 0 = center, 0.5 = between, 1 = edges
     double hudAspect = 0;     // 0 = the whole view
+    int fps = 0;              // 120 = a second picture between two steps of the game (interp.cpp)
     std::string simulate;
 };
 extern Config g_cfg;

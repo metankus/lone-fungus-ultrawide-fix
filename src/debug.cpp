@@ -10,8 +10,10 @@
 //   order                      the sprites of the next picture in drawing order (layer, name, rectangle)
 //   val <n> <value>            alterable value n of the player (10 = HP)
 //   live <0|1>                 wide view off/on, from the next room on (then: restart)
+//   fps [0|1], fpstrace [n]    120 FPS build: numbers since the last call / extra pictures off, on / log the next n pictures
 //   hud <center|between|edges>, loghud <0|1>, cost, mark <text>, crash
 #include "ultrawide.h"
+#include "interp.h"
 #include "log.h"
 #include <cstdio>
 #include <cstdlib>
@@ -119,6 +121,9 @@ static void RunLine(char* p) {
     else if (is("order")) { g_dumpOrder = true; }
     else if (is("loghud")) g_cfg.logHud = a != 0;
     else if (is("cost")) PrintCost();
+#ifdef LF_FPS
+    else if (is("fps") || is("fpstrace")) InterpCommand(c, a, nums);
+#endif
     else if (is("mark")) LogLine("mark: %s", rest);
     else if (is("crash")) { extern bool g_crashNow; LogLine("cmd: injected crash at the next scroll"); g_crashNow = true; Jump(-1, "restart"); }
     else ok = false;

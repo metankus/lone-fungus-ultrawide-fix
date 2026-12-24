@@ -9,6 +9,7 @@
 //      so the HUD has the same place in every room,
 //   5. lets the runtime keep the aspect ratio of the picture (its own option), so nothing is stretched.
 #include "ultrawide.h"
+#include "interp.h"
 #include "log.h"
 #include <cmath>
 #include <cstring>
@@ -117,12 +118,14 @@ static bool g_setAspect = false;            // the keep-aspect option was turned
 static void CALLBACK Housekeeping(HWND, UINT, UINT_PTR, DWORD) { ConfigPoll(); CrashFilterRearm(); }
 struct Regs { uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax; };
 static void InstallFill();
+static void InstallFps();
 static void RoomStart(Regs* r) {
     uint8_t* app = (uint8_t*)r->ebx;
     uint8_t* fr = (uint8_t*)r->edx;
     if (!app || !fr || At<void*>(app, APP_PARENT)) return;  // sub-application
     if (!g_clsDone) ClassifyObjects(app);
     InstallFill();
+    InstallFps();
     if (g_cfg.debug) DebugStart();
     static bool timer = false;      // the ini and the crash handler are looked after on the game's main thread
     if (!timer) timer = SetTimer(nullptr, 0, 2000, Housekeeping) != 0;
@@ -166,6 +169,7 @@ static void RoomStart(Regs* r) {
         } else if (!*why) why = "room not wider than the original picture";
     }
     HudRecalc();
+    InterpRoomStart(g_uw.viewW, g_uw.viewH, MainWnd());
     LogLine("room %d %dx%d: view %dx%d margin %d hud %d black sides %d, window %ldx%ld%s%s", g_uw.room, g_uw.roomW, g_uw.roomH, g_uw.viewW, g_uw.viewH,
         g_uw.margin, g_uw.hudShift, g_uw.strip, rc.right, rc.bottom, *why ? ", " : "", why);
 }
@@ -194,6 +198,7 @@ static __declspec(naked) void StubRoomStart() {
 typedef int(__cdecl* TInitRun)();
 static TInitRun o_InitRun;
 static int __cdecl HkInitRun() {
+    InterpReset();
     uint8_t* fr = Frame();
     if (fr && g_uw.active) {
         if (At<int>(fr, FR_X) == 0) At<int>(fr, FR_X) = At<int>(fr, FR_LASTX) = -g_uw.margin;
@@ -503,7 +508,7 @@ static bool DrawFading(uint8_t* s, uint8_t* o, void* dest) {
     return true;
 }
 // Before each visible sprite is drawn. Returns 1 = leave it out.
-static int __cdecl OnSprite(uint8_t* s, void* dest) {
+static int __cdecl OnSpriteWide(uint8_t* s, void* dest) {
     bool fading = g_uw.active && (At<unsigned>(s, 0x14) & 0xa000) == 0xa000;
     if (!g_uw.strip && !g_cfg.debug && !fading) return 0;
     uint8_t* o = At<uint8_t*>(s, 0xb4);
@@ -514,6 +519,12 @@ static int __cdecl OnSprite(uint8_t* s, void* dest) {
     if (!g_uw.strip || layer < g_guiLayer) return 0;
     // things of the room that wait beside it stay invisible
     return o && !g_cls[At<uint16_t>(o, OB_OI)] && !(At<uint32_t>(o, OB_FLAGS) & OEF_SCREENPINNED) && (At<int>(s, 0x4c) <= g_uw.strip || At<int>(s, 0x44) >= g_uw.viewW - g_uw.strip);
+}
+static int __cdecl OnSprite(uint8_t* s, void* dest) {
+    InterpNone();
+    int skip = OnSpriteWide(s, dest);
+    if (!skip) InterpSprite(s);
+    return skip;
 }
 static __declspec(naked) void StubSprite() {
     __asm {
@@ -537,7 +548,9 @@ static void __cdecl HkDrawSprites(uint8_t* engine) {
     g_maskDrawn = false;
     g_engine = engine;
     if (g_uw.strip) g_guiLayer = FindGuiLayer();
+    InterpBegin(engine);
     o_DrawSprites(engine);
+    InterpEnd();
     if (g_uw.strip && !g_maskDrawn && engine && At<void*>(engine, 0x32)) {     // a picture without any HUD
         if (g_dumpOrder) LogLine("order: no HUD layer found (%d)", g_guiLayer);
         DrawMask(At<void*>(engine, 0x32));
@@ -547,7 +560,7 @@ static void __cdecl HkDrawSprites(uint8_t* engine) {
 
 // ---- patching
 static void WriteJump(uint8_t* at, const void* to);
-static bool SigOk(const uint8_t* p, const char* s);
+bool SigOk(const uint8_t* p, const char* s);
 // MMFS2.dll is loaded on demand, so this part goes in at the first room. Without it the strips beside menus stay
 // open and narrow rooms get a narrower picture (the HUD moves with it).
 static void InstallFill() {
@@ -584,6 +597,17 @@ static void InstallFill() {
     FlushInstructionCache(GetCurrentProcess(), f, 0x3a0);
     LogLine("active: sides of menus%s", t ? ", black sides under the HUD" : "");
 }
+// 120 FPS needs the sprite hooks above and the graphics module, which is loaded later than the exe too.
+static void InstallFps() {
+#ifdef LF_FPS
+    static bool done = false;
+    uint8_t* d = (uint8_t*)GetModuleHandleW(L"mmfs2.dll");
+    if (done || !d) return;
+    done = true;
+    if (g_maskOk) InterpInstall(g_base, d);
+    else LogLine("NOT hooked: 120 FPS (needs the sprite hooks)");
+#endif
+}
 struct Hook { const char* name; uint32_t va; int len; const char* sig; void* to; void** orig; };
 // sig: bytes expected at the address, ?? = an absolute address (moves with the exe)
 static const Hook kHooks[] = {
@@ -603,7 +627,7 @@ static const Ref kRefs[] = {
     { "run header", 0x43ddb2, 0x49e5dc }, { "room pointer", 0x42cb29, 0x49e5d8 }, { "app pointer", 0x42cb35, 0x49e5d4 }, { "main window", 0, 0x49e5b0 },
 };
 
-static bool SigOk(const uint8_t* p, const char* s) {
+bool SigOk(const uint8_t* p, const char* s) {
     for (; *s; p++) {
         while (*s == ' ') s++;
         if (!*s) break;
@@ -673,5 +697,6 @@ bool InstallMod() {
 
 #ifdef UW_HOST_TEST
 void TestMask(bool on) { g_maskOk = on; }
+void TestInstallFill() { InstallFill(); }
 bool TestArmFirstScroll() { return g_firstScroll = g_uw.active; }   // what HkInitRun does
 #endif
